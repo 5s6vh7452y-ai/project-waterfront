@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#174f3d"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="港の暮らし"><link rel="apple-touch-icon" href="./lantern.png"><link rel="icon" href="./lantern.png"><title>港の暮らし</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f8f5ee;color:#293c33;font:16px/1.6 system-ui,sans-serif}header{background:#194d3e;color:white}header>div,main{max-width:680px;margin:auto;padding:18px}header>div{display:flex;align-items:center;gap:12px}header img{width:42px;border-radius:10px}h1,h2,h3,p,figure{margin:0}h1{font-size:24px;letter-spacing:.06em}h2{font-size:20px;margin:20px 0 8px}h3{font-size:16px}form,article,.panel,details{padding:14px;background:#fffefb;border:1px solid #d9d9ca;border-radius:12px;margin:8px 0}label{display:block;font-weight:600;margin-bottom:12px;min-width:0}input,select,textarea{display:block;width:100%;min-width:0;max-width:100%;border:1px solid #a9b8ac;border-radius:7px;background:white;color:inherit;font:inherit;padding:9px;margin:4px 0 0}textarea{resize:vertical}.datebox{display:flex;align-items:center;width:100%;min-width:0;overflow:hidden;border:1px solid #a9b8ac;border-radius:7px;background:white;margin-top:4px;height:46px}.datebox input{appearance:none;-webkit-appearance:none;flex:1 1 0%;width:0;min-width:0;margin:0;border:0;text-align:left}.datebox:focus-within{outline:2px solid #265e49}button{font:inherit;border:0;border-radius:8px;background:#215740;color:white;padding:9px 14px;cursor:pointer}button:disabled{opacity:.5}.monthbar{display:flex;align-items:center;justify-content:space-between;gap:8px}.monthbar button{background:#e2e9df;color:#234b37}.monthbar output{font-weight:700;font-size:20px}small,figcaption{color:#56665b}.stats{padding-top:8px;font-size:14px}article p{white-space:pre-wrap;overflow-wrap:anywhere}article img,.pair img{width:100%;height:auto;display:block;margin:8px 0;border-radius:5px}.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.pair figure{min-width:0}.pair img{height:140px;object-fit:contain;background:#eeeee7}.pair figure:only-child{grid-column:1/-1}summary{cursor:pointer;font-weight:650}details>div{margin-top:12px}[hidden]{display:none!important}main{padding-bottom:48px}#notice{color:#184d39}.secondary{background:#e3e9df;color:#254a37}
+</style></head><body>
+<header><div><img src="lantern.png" alt=""><h1>港の暮らし</h1></div></header><main>
+<div class="monthbar"><button id="prev" aria-label="前の月">‹ 前月</button><output id="month"></output><button id="next" aria-label="次の月">翌月 ›</button></div>
+<p class="stats" id="stats"></p><h2>記録を追加</h2>
+<form id="entry"><label>日付<span class="datebox"><input id="day" type="date" required></span></label>
+<label>記録の種類<select id="kind"><option>部屋の変化</option><option>定点写真</option><option>手放した物</option><option>撤去した箱</option><option>改善費用</option><option>生活の変化</option><option>来月の目標</option></select></label>
+<label id="spotField" hidden>撮影地点<select id="spot"></select></label>
+<label id="methodField" hidden>手放し方<select id="method"><option>捨てた</option><option>使い切った</option><option>売った</option><option>譲った</option></select></label>
+<label id="countField" hidden>数量<input id="count" type="number" min="1" max="999999" step="1" value="1"></label>
+<label id="costField" hidden>金額（円）<input id="cost" type="number" min="0" max="999999999" step="1"></label>
+<label><span id="memoLabel">変えたこと</span><textarea id="memo" rows="2"></textarea></label>
+<label>写真<input id="photo" type="file" accept="image/*"></label>
+<button id="save" disabled>記録を保存</button></form><p id="notice" role="status"></p>
+<h2>定点写真を比べる</h2><section class="panel"><label>撮影地点<select id="compareSpot"></select></label>
+<label>表示<select id="mode"><option>前月と比較</option><option>開始時と比較</option><option>時系列</option></select></label><div id="comparison" class="pair"></div></section>
+<h2>この月の記録</h2><div id="history"></div>
+<details><summary>バックアップと復元</summary><div><p>写真原本と全月の記録をまとめます。ZIPを「ファイル」に保存して、iCloud Driveに保管できます。</p>
+<button id="export" type="button" disabled>全期間をZIPに書き出す</button><label>復元するZIP<input id="restore" type="file" accept=".zip" disabled></label><p id="backupStatus" role="status"></p></div></details></main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const spots=['居室全体','テーブル・ソファ','ラック','ベッド','キッチン全体','調味料','キッチン収納棚','冷蔵庫周辺','洗面台','脱衣所','クローゼット','玄関'];
+const kinds=[...el('kind').options].map(o=>o.value);
+for(const spot of spots) for(const id of ['spot','compareSpot']) el(id).add(new Option(spot,spot));
+const localDay=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+const today=localDay(new Date());
+let month=today.slice(0,7),rows=[],db,urls=[];
+const monthOf=r=>r.day.slice(0,7);
+const moveMonth=(key,n)=>{const [y,m]=key.split('-').map(Number);return localDay(new Date(y,m-1+n,1)).slice(0,7);};
+el('day').value=today;
+function fields(){
+ const k=el('kind').value;
+ for(const [id,visible] of Object.entries({spot:k==='定点写真',method:k==='手放した物',count:['手放した物','撤去した箱'].includes(k),cost:k==='改善費用'})){
+  el(id+'Field').hidden=!visible;el(id).disabled=!visible;el(id).required=visible;
+ }
+ el('memoLabel').textContent=({'部屋の変化':'変えたこと','手放した物':'手放した物の名前','撤去した箱':'箱の種類・場所','改善費用':'購入・改善した内容','定点写真':'写真のメモ（任意）'})[k]||k;
+ el('memo').required=!['部屋の変化','定点写真','撤去した箱'].includes(k);
+ el('photo').required=k==='定点写真';
+}
+fields();el('kind').onchange=fields;
+function textNode(tag,value){const node=document.createElement(tag);node.textContent=value;return node;}
+function picture(row){
+ const img=new Image();img.src=URL.createObjectURL(row.photo);urls.push(img.src);img.alt=row.spot||'記録の写真';img.loading='lazy';return img;
+}
+function render(){
+ urls.forEach(u=>URL.revokeObjectURL(u));urls=[];
+ const current=rows.filter(r=>monthOf(r)===month);
+ const total=(kind,key)=>current.filter(r=>r.kind===kind).reduce((sum,r)=>sum+r[key],0);
+ const taken=new Set(current.filter(r=>r.kind==='定点写真').map(r=>r.spot));
+ el('month').textContent=month.replace('-','年')+'月';
+ el('stats').textContent='定点写真 '+taken.size+'/12地点　手放した物 '+total('手放した物','count')+'点　撤去 '+total('撤去した箱','count')+'箱　改善費 '+total('改善費用','cost').toLocaleString('ja-JP')+'円';
+ const history=el('history');history.replaceChildren();
+ for(const r of current){
+  const card=document.createElement('article');card.append(textNode('small',r.day),textNode('h3',[r.kind||'部屋の変化',r.spot,r.method,r.count?(r.count+(r.kind==='撤去した箱'?'箱':'点')):'',r.kind==='改善費用'?r.cost.toLocaleString('ja-JP')+'円':''].filter(Boolean).join(' · ')));
+  if(r.memo)card.append(textNode('p',r.memo));if(r.photo)card.append(picture(r));history.append(card);
+ }
+ if(!current.length)history.textContent='この月の記録はまだありません。';
+ const comparison=el('comparison');comparison.replaceChildren();
+ const photos=rows.filter(r=>r.kind==='定点写真'&&r.photo&&r.spot===el('compareSpot').value&&monthOf(r)<=month);
+ function frame(label,row){const f=document.createElement('figure');f.append(textNode('figcaption',label+(row?' · '+row.day:'')),row?picture(row):textNode('small','写真なし'));comparison.append(f);}
+ if(el('mode').value==='時系列'){
+  for(const r of photos.slice().reverse())frame(r.spot,r);
+  if(!photos.length)comparison.textContent='この地点の写真はまだありません。';
+ }else{
+  const start=el('mode').value==='開始時と比較';
+  frame(start?'開始時':'前月',start?photos.at(-1):photos.find(r=>monthOf(r)===moveMonth(month,-1)));
+  frame('選択月',photos.find(r=>monthOf(r)===month));
+ }
+}
+function selectMonth(n){month=moveMonth(month,n);el('day').value=month===today.slice(0,7)?today:month+'-01';render();}
+el('prev').onclick=()=>selectMonth(-1);el('next').onclick=()=>selectMonth(1);
+el('mode').onchange=el('compareSpot').onchange=render;
+const req=indexedDB.open('project-waterfront-room-log',1);
+req.onupgradeneeded=()=>req.result.createObjectStore('entries',{keyPath:'id',autoIncrement:true});
+function loadRows(){return new Promise((resolve,reject)=>{const q=db.transaction('entries').objectStore('entries').getAll();q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});}
+async function refresh(){rows=(await loadRows()).sort((a,b)=>b.day.localeCompare(a.day)||b.id-a.id);render();}
+req.onerror=()=>el('notice').textContent='端末の保存領域を開けませんでした。';
+req.onsuccess=async()=>{db=req.result;try{await refresh();for(const id of ['save','export','restore'])el(id).disabled=false;}catch{el('notice').textContent='記録を読み込めませんでした。';}};
+function write(action){return new Promise((resolve,reject)=>{const tx=db.transaction('entries','readwrite');tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);try{action(tx.objectStore('entries'));}catch(e){tx.abort();reject(e);}});}
+el('entry').onsubmit=async event=>{
+ event.preventDefault();const kind=el('kind').value,photo=el('photo').files[0]||null,memo=el('memo').value.trim();
+ if(!memo&&(el('memo').required||kind==='部屋の変化'&&!photo)){el('notice').textContent='内容を入力してください。';return;}
+ const row={day:el('day').value,kind,memo,photo};
+ if(!el('spot').disabled)row.spot=el('spot').value;
+ if(!el('method').disabled)row.method=el('method').value;
+ for(const key of ['count','cost'])if(!el(key).disabled)row[key]=el(key).valueAsNumber;
+ el('save').disabled=true;
+ try{await write(s=>s.add(row));month=monthOf(row);if(row.spot)el('compareSpot').value=row.spot;
+ el('memo').value=el('photo').value=el('cost').value='';el('count').value=1;await refresh();el('notice').textContent='保存しました。';}
+ catch{el('notice').textContent='保存または表示に失敗しました。端末の空き容量を確認してください。';}finally{el('save').disabled=false;}
+};
+</script>
+<script>
+const enc=new TextEncoder(),dec=new TextDecoder();
+const crcTable=Uint32Array.from({length:256},(_,i)=>{for(let n=0;n<8;n++)i=(i>>>1)^((i&1)?0xedb88320:0);return i;});
+function crc32(bytes){let c=0xffffffff;for(const b of bytes)c=crcTable[(c^b)&255]^(c>>>8);return (c^0xffffffff)>>>0;}
+function zipHeader(size,signature,shorts={},longs={}){
+ const bytes=new Uint8Array(size),v=new DataView(bytes.buffer);v.setUint32(0,signature,true);
+ for(const [at,num] of Object.entries(shorts))v.setUint16(+at,num,true);
+ for(const [at,num] of Object.entries(longs))v.setUint32(+at,num,true);return bytes;
+}
+// Standard ZIP STORE: image originals are already compressed.
+async function makeArchive(entries){
+ let offset=0,centralSize=0;const body=[],central=[];
+ if(entries.length>=65535)throw Error('ファイル数がZIPの上限を超えています。');
+ for(const [path,blob] of entries){
+  const name=enc.encode(path),size=blob.size;
+  if(offset+size+name.length+30>=0xffffffff)throw Error('ZIPの容量上限を超えています。');
+  const crc=crc32(new Uint8Array(await blob.arrayBuffer()));
+  body.push(zipHeader(30,0x04034b50,{4:20,6:2048,12:33,26:name.length},{14:crc,18:size,22:size}),name,blob);
+  central.push(zipHeader(46,0x02014b50,{4:20,6:20,8:2048,14:33,28:name.length},{16:crc,20:size,24:size,42:offset}),name);
+  offset+=30+name.length+size;centralSize+=46+name.length;
+ }
+ if(offset+centralSize>=0xffffffff)throw Error('ZIPの容量上限を超えています。');
+ return new Blob([...body,...central,zipHeader(22,0x06054b50,{8:entries.length,10:entries.length},{12:centralSize,16:offset})],{type:'application/zip'});
+}
+async function unpack(file){
+ const bytes=new Uint8Array(await file.arrayBuffer()),v=new DataView(bytes.buffer);
+ const u16=p=>v.getUint16(p,true),u32=p=>v.getUint32(p,true);
+ const files=new Map();let p=0;
+ while(p+30<=bytes.length&&u32(p)===0x04034b50){
+  const size=u32(p+18),length=u16(p+26),start=p+30+length+u16(p+28),end=start+size;
+  if(u16(p+8)!==0||end>bytes.length||u32(p+22)!==size)throw Error();
+  const name=dec.decode(bytes.subarray(p+30,p+30+length));
+  if(files.has(name)||crc32(bytes.subarray(start,end))!==u32(p+14))throw Error();
+  files.set(name,file.slice(start,end));p=end;
+ }
+ const e=bytes.length-22;
+ if(e<p||u32(e)!==0x06054b50||u16(e+10)!==files.size||u32(e+16)!==p||u32(e+12)+p!==e)throw Error();
+ return files;
+}
+function download(blob,name){
+ const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+el('export').onclick=async()=>{
+ el('export').disabled=true;const status=el('backupStatus');status.textContent='ZIPを準備しています…';
+ try{
+  const files=[],records=[];
+  for(const {photo,...record} of await loadRows()){
+   if(photo){const name=(photo.name||'photo').replace(/[^a-zA-Z0-9一-龯ぁ-んァ-ヶ._-]/g,'_');const path='photos/'+record.id+'-'+name;
+    files.push([path,photo]);record.image={path,name:photo.name||name,type:photo.type};}
+   records.push(record);
+  }
+  files.push(['records.json',new Blob([JSON.stringify({format:'waterfront-1',records})])]);
+  download(await makeArchive(files),'waterfront-'+today+'.zip');status.textContent='書き出しました。「ファイル」でiCloud Driveに保存できます。';
+ }catch(e){status.textContent='書き出せませんでした。'+e.message;}finally{el('export').disabled=false;}
+};
+el('restore').onchange=async()=>{
+ const input=el('restore'),file=input.files[0];if(!file)return;
+ input.disabled=true;
+ const status=el('backupStatus');status.textContent='ZIPを確認しています…';
+ try{
+  const files=await unpack(file),data=JSON.parse(await files.get('records.json').text());
+  if(data.format!=='waterfront-1'||!Array.isArray(data.records))throw Error();
+  const restored=[],ids=new Set();
+  for(const r of data.records){
+   if(!Number.isSafeInteger(r.id)||r.id<1||ids.has(r.id)||!/^\d{4}-\d{2}-\d{2}$/.test(r.day)||typeof r.memo!=='string'||r.kind&&!kinds.includes(r.kind))throw Error();
+   if(['手放した物','撤去した箱'].includes(r.kind)&&(!Number.isSafeInteger(r.count)||r.count<1))throw Error();
+   if(r.kind==='改善費用'&&(!Number.isSafeInteger(r.cost)||r.cost<0))throw Error();
+   if(r.kind==='定点写真'&&(!spots.includes(r.spot)||!r.image))throw Error();
+   ids.add(r.id);const {image,...record}=r;record.photo=null;
+   if(image){const blob=files.get(image.path);if(!blob)throw Error();record.photo=new File([blob],image.name,{type:image.type});}
+   restored.push(record);
+  }
+  if(!confirm('現在の全記録を、このZIPの'+restored.length+'件に置き換えますか？')){status.textContent='復元をキャンセルしました。';return;}
+  await write(s=>{s.clear();for(const row of restored)s.add(row);});
+  if(restored.length)month=restored.map(monthOf).sort().at(-1);
+  await refresh();status.textContent=restored.length+'件を復元しました。';
+ }catch{status.textContent='復元できませんでした。このアプリが書き出したZIPと端末の空き容量を確認してください。';}
+ finally{input.disabled=false;input.value='';}
+};
+</script></body></html>

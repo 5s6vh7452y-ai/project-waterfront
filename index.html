@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#175441"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="港の暮らし"><link rel="apple-touch-icon" href="./lantern.png"><link rel="icon" href="./lantern.png"><title>港の暮らし</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f8f5ed;color:#293a33;font:16px/1.6 system-ui,sans-serif}header{background:#174f3d;color:white;padding:24px max(5vw,calc((100vw - 620px)/2));display:flex;align-items:center;gap:14px}header img{width:52px;border-radius:12px}h1,h2,h3,p{margin:0}h1{font-size:25px;letter-spacing:.08em}h2{font-size:21px;margin:26px 0 14px}h3{font-size:17px;color:#285342;margin:20px 0 6px}main{max-width:650px;margin:auto;padding:0 18px 50px}form,article{background:#fffefa;border:1px solid #d9d9cb;border-radius:12px;padding:16px}article{margin:8px 0}article img{width:100%;max-height:400px;object-fit:contain;border-radius:6px}article p{white-space:pre-wrap;overflow-wrap:anywhere}label{display:block;margin:0 0 14px;font-weight:600}textarea,input{display:block;width:100%;font:inherit;padding:8px;border:1px solid #b8c5ba;border-radius:6px;background:white;margin-top:4px}button{font:inherit;background:#19543f;color:white;border:0;border-radius:8px;padding:10px 20px}button:disabled{opacity:.55}small{color:#56675e}#status{color:#215a46}
+</style></head>
+<body><header><img src="./lantern.png" alt=""><h1>港の暮らし</h1></header><main>
+<h2>部屋の記録</h2><form id="entry"><label>日付<input id="day" type="date" required></label>
+<label>変えたこと<textarea id="memo" rows="3" placeholder="例）黒いライトを椅子の横に移した"></textarea></label>
+<label>部屋の写真<input type="file" accept="image/*" id="photo"></label>
+<button id="save" disabled>記録を保存</button> <small>写真かメモだけでも保存できます</small></form>
+<p id="status" role="status"></p><h2>月ごとの記録</h2><section id="history"></section></main>
+<script>
+const get = id => document.getElementById(id);
+const today = new Date();
+get('day').value = [today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+const req = indexedDB.open('project-waterfront-room-log',1);
+let db;
+let urls = [];
+req.onupgradeneeded = () => req.result.createObjectStore('entries',{keyPath:'id',autoIncrement:true});
+req.onerror = () => get('status').textContent='端末の保存領域を開けませんでした。Safariで開き直してください。';
+req.onsuccess = () => {db=req.result; get('save').disabled=false; refresh();};
+function refresh(){
+ const read=db.transaction('entries').objectStore('entries').getAll();
+ read.onsuccess=()=>{
+  const history=get('history');
+  history.replaceChildren();
+  urls.forEach(url=>URL.revokeObjectURL(url)); urls=[];
+  let month='';
+  for(const row of read.result.sort((a,b)=>b.day.localeCompare(a.day)||b.id-a.id)){
+   const key=row.day.slice(0,7);
+   if(key!==month){month=key;const title=document.createElement('h3');title.textContent=key.replace('-','年')+'月';history.append(title);}
+   const card=document.createElement('article');
+   const date=document.createElement('small');date.textContent=row.day;card.append(date);
+   if(row.photo){const img=new Image();img.alt='部屋の記録写真';img.loading='lazy';img.src=URL.createObjectURL(row.photo);urls.push(img.src);card.append(img);}
+   const note=document.createElement('p');note.textContent=row.memo;card.append(note);history.append(card);
+  }
+  if(!history.children.length)history.textContent='最初の記録がここに並びます。';
+ };
+ read.onerror=()=>get('status').textContent='記録を読み込めませんでした。';
+}
+get('entry').onsubmit=e=>{
+ e.preventDefault();
+ const memo=get('memo').value.trim(),photo=get('photo').files[0];
+ if(!memo&&!photo){get('status').textContent='メモか写真を追加してください。';return;}
+ get('save').disabled=true;
+ const tx=db.transaction('entries','readwrite');
+ tx.oncomplete=()=>{get('save').disabled=false;get('memo').value='';get('photo').value='';get('status').textContent='保存しました。';refresh();};
+ tx.onabort=()=>{get('save').disabled=false;get('status').textContent='保存できませんでした。端末の空き容量を確認してください。';};
+ tx.objectStore('entries').add({day:get('day').value,memo,photo:photo||null});
+};
+</script></body></html>
